@@ -8,29 +8,96 @@ interface LoginScreenProps {
   authReady: boolean;
 }
 
+function formatAuthError(error: unknown): { message: string; code: string } {
+  const code =
+    typeof error === 'object' && error !== null && 'code' in error
+      ? String((error as { code?: unknown }).code)
+      : '';
+  const rawMessage = error instanceof Error ? error.message : String(error || '');
+  const host = typeof window !== 'undefined' ? window.location.hostname : '';
+
+  switch (code) {
+    case 'auth/popup-closed-by-user':
+      return {
+        message: 'A janela de login do Google foi fechada antes da conclusão.',
+        code,
+      };
+    case 'auth/cancelled-popup-request':
+      return {
+        message: 'Já existe uma janela de login aberta. Conclua ou tente novamente em instantes.',
+        code,
+      };
+    case 'auth/popup-blocked':
+      return {
+        message:
+          'O navegador bloqueou a janela do Google. Permita pop-ups para este endereço e tente novamente.',
+        code,
+      };
+    case 'auth/unauthorized-domain':
+      return {
+        message: `O domínio "${host || 'atual'}" não está autorizado no Firebase Authentication. Adicione-o em Domínios Autorizados no console do Firebase.`,
+        code,
+      };
+    case 'auth/operation-not-allowed':
+      return {
+        message:
+          'O login com Google está desativado no projeto Firebase. Ative o provedor Google em Authentication → Sign-in method.',
+        code,
+      };
+    case 'auth/network-request-failed':
+      return {
+        message:
+          'Falha de conexão com o Google. Verifique sua internet ou bloqueadores de anúncio/firewall e tente novamente.',
+        code,
+      };
+    case 'auth/web-storage-unsupported':
+    case 'auth/operation-not-supported-in-this-environment':
+      return {
+        message:
+          'Este navegador bloqueou o armazenamento local/cookies necessários para o login. Desative o modo restrito ou abra fora da aba anônima.',
+        code,
+      };
+    case 'auth/user-disabled':
+      return {
+        message: 'Esta conta Google está desativada para acessar o sistema.',
+        code,
+      };
+    case 'auth/invalid-api-key':
+    case 'auth/app-not-authorized':
+      return {
+        message: 'Configuração de autenticação inválida no Firebase para este aplicativo.',
+        code,
+      };
+    case 'auth/internal-error':
+      return {
+        message:
+          'Erro interno do serviço de autenticação do Google/Firebase. Verifique se cookies de terceiros estão liberados e tente novamente.',
+        code,
+      };
+    default:
+      return {
+        message:
+          rawMessage && !code
+            ? `Não foi possível entrar com sua conta Google: ${rawMessage}`
+            : 'Não foi possível entrar com sua conta Google. Tente novamente.',
+        code,
+      };
+  }
+}
+
 export function LoginScreen({ authReady }: LoginScreenProps) {
   const [signingIn, setSigningIn] = useState(false);
-  const [loginError, setLoginError] = useState('');
+  const [loginError, setLoginError] = useState<{ message: string; code: string } | null>(null);
 
   const handleGoogleSignIn = async () => {
-    setLoginError('');
+    if (!authReady || signingIn) return;
+    setLoginError(null);
     setSigningIn(true);
     try {
       await signInWithPopup(auth, googleProvider);
     } catch (error) {
-      const code =
-        typeof error === 'object' && error !== null && 'code' in error
-          ? String((error as { code?: unknown }).code)
-          : '';
-      if (code === 'auth/popup-closed-by-user') {
-        setLoginError('O login foi cancelado antes da conclusão.');
-      } else if (code === 'auth/popup-blocked') {
-        setLoginError(
-          'O navegador bloqueou a janela do Google. Permita pop-ups para este endereço e tente novamente.'
-        );
-      } else {
-        setLoginError('Não foi possível entrar com sua conta Google. Tente novamente.');
-      }
+      console.error('TurnFlow Google Sign-In Error:', error);
+      setLoginError(formatAuthError(error));
     } finally {
       setSigningIn(false);
     }
@@ -94,21 +161,31 @@ export function LoginScreen({ authReady }: LoginScreenProps) {
                 <span>Fila, Atendimentos e Relatórios na Nuvem</span>
               </div>
               <p className="text-xs text-slate-600 leading-relaxed">
-                Ao entrar com a mesma conta Google em outros tablets ou computadores (ou vincular
-                operadores em Configurações), toda movimentação da fila atualiza ao vivo.
+                Ao entrar com a mesma conta Google em outros tablets ou computadores, toda a
+                movimentação da fila e os relatórios atualizam ao vivo.
               </p>
             </div>
 
             {loginError && (
-              <div className="p-3 bg-red-50 border border-red-200 rounded-xl text-red-700 text-sm font-medium flex items-center gap-2">
-                <AlertCircle className="w-4 h-4 shrink-0" />
-                <span>{loginError}</span>
+              <div
+                role="alert"
+                className="p-3.5 bg-red-50 border border-red-200 rounded-xl text-red-800 text-sm font-medium flex items-start gap-2.5"
+              >
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-red-600" />
+                <div className="space-y-1 min-w-0">
+                  <p className="leading-snug">{loginError.message}</p>
+                  {loginError.code && (
+                    <p className="text-xs font-mono text-red-600 break-all">
+                      Código: {loginError.code}
+                    </p>
+                  )}
+                </div>
               </div>
             )}
 
             <button
               type="button"
-              onClick={handleGoogleSignIn}
+              onClick={() => void handleGoogleSignIn()}
               disabled={!authReady || signingIn}
               className="w-full py-4 px-5 bg-gradient-to-r from-blue-600 to-emerald-600 hover:from-blue-700 hover:to-emerald-700 disabled:opacity-60 active:scale-[0.99] text-white font-bold text-base sm:text-lg rounded-xl shadow-lg shadow-blue-600/25 transition-all flex items-center justify-center gap-3 cursor-pointer"
             >

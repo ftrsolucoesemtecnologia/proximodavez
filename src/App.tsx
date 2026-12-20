@@ -16,6 +16,7 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import {
+  AlertTriangle,
   Award,
   Clock,
   Cloud,
@@ -102,6 +103,8 @@ export default function App() {
   const [user, setUser] = useState<User | null>(null);
   const [activeStoreId, setActiveStoreId] = useState<string>('');
   const [storeReady, setStoreReady] = useState(false);
+  const [cloudSyncError, setCloudSyncError] = useState<string | null>(null);
+  const [bootstrapAttempt, setBootstrapAttempt] = useState(0);
 
   const [storeOwnerId, setStoreOwnerId] = useState<string>('');
   const [storeName, setStoreName] = useState<string>('Loja Matriz');
@@ -130,10 +133,21 @@ export default function App() {
 
   // Auth Readiness Gate
   useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, (firebaseUser) => {
-      setUser(firebaseUser);
-      setAuthReady(true);
-    });
+    const unsubscribe = onAuthStateChanged(
+      auth,
+      (firebaseUser) => {
+        setCloudSyncError(null);
+        setUser(firebaseUser);
+        setAuthReady(true);
+      },
+      (error) => {
+        console.error('TurnFlow Auth State Error:', error);
+        setCloudSyncError(
+          error instanceof Error ? error.message : 'Falha ao verificar sua sessão Google.'
+        );
+        setAuthReady(true);
+      }
+    );
     return unsubscribe;
   }, []);
 
@@ -259,6 +273,7 @@ export default function App() {
   useEffect(() => {
     if (!authReady || !user) {
       setStoreReady(false);
+      setCloudSyncError(null);
       setActiveStoreId('');
       setStoreOwnerId('');
       setStoreMembers([]);
@@ -275,6 +290,7 @@ export default function App() {
     let cancelled = false;
     const bootstrapCloudStore = async () => {
       setStoreReady(false);
+      setCloudSyncError(null);
       const defaultStoreId = sanitizeEntityId(`store_${user.uid}`, 'store');
       const profilePath = `users/${user.uid}/private/profile`;
       const profileRef = doc(db, 'users', user.uid, 'private', 'profile');
@@ -350,16 +366,36 @@ export default function App() {
       }
     };
 
-    void bootstrapCloudStore();
+    void bootstrapCloudStore().catch((error: unknown) => {
+      console.error('TurnFlow Bootstrap Error:', error);
+      if (!cancelled) {
+        const message =
+          error instanceof Error ? error.message : 'Erro ao conectar aos dados da loja na nuvem.';
+        setCloudSyncError(message);
+        setStoreReady(false);
+      }
+    });
 
     return () => {
       cancelled = true;
     };
-  }, [authReady, user, ensurePersonalStoreExists]);
+  }, [authReady, user, ensurePersonalStoreExists, bootstrapAttempt]);
 
   // Real-time Firestore Subscriptions for the Active Store
   useEffect(() => {
     if (!authReady || !user || !activeStoreId || !storeReady) return;
+
+    const handleSnapshotError = (
+      error: unknown,
+      operationType: OperationType,
+      path: string
+    ) => {
+      try {
+        handleFirestoreError(error, operationType, path);
+      } catch (wrapped) {
+        setCloudSyncError(wrapped instanceof Error ? wrapped.message : String(wrapped));
+      }
+    };
 
     const storePath = `stores/${activeStoreId}`;
     const unsubStore = onSnapshot(
@@ -381,7 +417,7 @@ export default function App() {
         });
       },
       (error) => {
-        handleFirestoreError(error, OperationType.GET, storePath);
+        handleSnapshotError(error, OperationType.GET, storePath);
       }
     );
 
@@ -406,7 +442,7 @@ export default function App() {
         setAllSellers(list);
       },
       (error) => {
-        handleFirestoreError(error, OperationType.LIST, sellersPath);
+        handleSnapshotError(error, OperationType.LIST, sellersPath);
       }
     );
 
@@ -425,7 +461,7 @@ export default function App() {
         setAvailableQueue(list);
       },
       (error) => {
-        handleFirestoreError(error, OperationType.LIST, queuePath);
+        handleSnapshotError(error, OperationType.LIST, queuePath);
       }
     );
 
@@ -444,7 +480,7 @@ export default function App() {
         setAttendingList(list);
       },
       (error) => {
-        handleFirestoreError(error, OperationType.LIST, attendingPath);
+        handleSnapshotError(error, OperationType.LIST, attendingPath);
       }
     );
 
@@ -464,7 +500,7 @@ export default function App() {
         setPausedList(list);
       },
       (error) => {
-        handleFirestoreError(error, OperationType.LIST, pausedPath);
+        handleSnapshotError(error, OperationType.LIST, pausedPath);
       }
     );
 
@@ -491,7 +527,7 @@ export default function App() {
         setHistory(list);
       },
       (error) => {
-        handleFirestoreError(error, OperationType.LIST, historyPath);
+        handleSnapshotError(error, OperationType.LIST, historyPath);
       }
     );
 
@@ -515,7 +551,7 @@ export default function App() {
         setPauseHistory(list);
       },
       (error) => {
-        handleFirestoreError(error, OperationType.LIST, pauseHistoryPath);
+        handleSnapshotError(error, OperationType.LIST, pauseHistoryPath);
       }
     );
 
@@ -548,7 +584,7 @@ export default function App() {
         setAvailableHistory(list);
       },
       (error) => {
-        handleFirestoreError(error, OperationType.LIST, availableHistoryPath);
+        handleSnapshotError(error, OperationType.LIST, availableHistoryPath);
       }
     );
 
@@ -1398,8 +1434,80 @@ export default function App() {
   };
 
   const handleSignOut = async () => {
-    await signOut(auth);
+    try {
+      setCloudSyncError(null);
+      await signOut(auth);
+    } catch (error) {
+      console.error('TurnFlow SignOut Error:', error);
+    }
   };
+
+  if (cloudSyncError) {
+    let friendlyError = cloudSyncError;
+    let errorDetail = '';
+    try {
+      const parsed = JSON.parse(cloudSyncError) as {
+        error?: string;
+        operationType?: string;
+        path?: string | null;
+      };
+      if (parsed?.error) {
+        const lower = parsed.error.toLowerCase();
+        if (lower.includes('quota')) {
+          friendlyError =
+            'O limite diário gratuito de operações na nuvem foi atingido. Tente novamente após a renovação diária.';
+        } else if (lower.includes('permission')) {
+          friendlyError =
+            'Sua conta Google autenticou, mas não tem permissão para acessar esta loja na nuvem. Verifique as regras do Firestore ou se a conta está verificada.';
+        } else {
+          friendlyError = parsed.error;
+        }
+        errorDetail = [parsed.operationType, parsed.path].filter(Boolean).join(' • ');
+      }
+    } catch {
+      // Plain error message
+    }
+
+    return (
+      <div className="min-h-screen bg-slate-950 flex items-center justify-center p-6">
+        <div className="w-full max-w-lg bg-white rounded-3xl p-8 shadow-2xl border border-slate-200 text-center space-y-5">
+          <div className="w-14 h-14 rounded-2xl bg-rose-100 text-rose-600 flex items-center justify-center mx-auto">
+            <AlertTriangle className="w-7 h-7" />
+          </div>
+          <div>
+            <h2 className="text-xl font-extrabold text-slate-900">
+              Erro ao Conectar na Nuvem
+            </h2>
+            <p className="text-sm text-slate-600 mt-2 leading-relaxed">{friendlyError}</p>
+            {errorDetail && (
+              <p className="text-xs font-mono text-slate-400 mt-2 break-all">{errorDetail}</p>
+            )}
+          </div>
+          <div className="flex flex-col sm:flex-row gap-2.5">
+            <button
+              type="button"
+              onClick={() => {
+                setCloudSyncError(null);
+                setBootstrapAttempt((prev) => prev + 1);
+              }}
+              className="flex-1 py-3 bg-slate-900 hover:bg-slate-800 text-white font-bold rounded-xl flex items-center justify-center gap-2 transition cursor-pointer"
+            >
+              <RotateCcw className="w-4 h-4" />
+              <span>Tentar novamente</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleSignOut()}
+              className="flex-1 py-3 bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold rounded-xl flex items-center justify-center gap-2 transition cursor-pointer"
+            >
+              <LogOut className="w-4 h-4" />
+              <span>Sair da conta Google</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   if (!authReady || !user) {
     return <LoginScreen authReady={authReady} />;
