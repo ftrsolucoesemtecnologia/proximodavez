@@ -41,6 +41,8 @@ export const DEFAULT_ADMIN_CREDS: AdminCredentials = {
   pass: 'admin123',
 };
 
+export const BOOTSTRAP_MASTER_EMAIL = 'ftrsolucoesemtecnologia@gmail.com';
+
 export const STORAGE_KEY = 'turnflow_pro_html_v1';
 
 export const LOGO_URL = `${import.meta.env.BASE_URL}assets/aistudio/05_b2f866d7.jpeg`;

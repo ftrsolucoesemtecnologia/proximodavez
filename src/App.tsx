@@ -43,6 +43,7 @@ import { LoginScreen } from './components/LoginScreen';
 import { PauseModal } from './components/PauseModal';
 import { ResetConfirmModal } from './components/ResetConfirmModal';
 import {
+  BOOTSTRAP_MASTER_EMAIL,
   DEFAULT_ADMIN_CREDS,
   INITIAL_LOSS_REASONS,
   INITIAL_PAUSE_TYPES,
@@ -57,22 +58,28 @@ import {
   AttendanceRecord,
   AttendingSession,
   AvailableRecord,
+  CompanyRecord,
   DailyStats,
   LossReasonBreakdown,
   OutcomeType,
   PausedSession,
   PauseReasonSummary,
   PauseRecord,
+  PlatformMaster,
   QueueItem,
   Seller,
   StoreMember,
   TimerAnalytics,
+  UserAccessEntry,
+  UserAccessRole,
 } from './types';
 import { formatClock, formatCurrency, formatDuration, formatPA, formatTimeShort } from './utils/format';
 import {
   BLUEPRINT_LIMITS,
   clampString,
+  isValidEmail,
   isValidEntityId,
+  normalizeEmail,
   sanitizeEntityId,
   sanitizeStringArray,
 } from './utils/validation';
@@ -109,6 +116,13 @@ export default function App() {
   const [storeOwnerId, setStoreOwnerId] = useState<string>('');
   const [storeName, setStoreName] = useState<string>('Loja Matriz');
   const [storeMembers, setStoreMembers] = useState<StoreMember[]>([]);
+  const [personalStoreId, setPersonalStoreId] = useState<string>('');
+  const [isPlatformMaster, setIsPlatformMaster] = useState(false);
+  const [userAccessRole, setUserAccessRole] = useState<UserAccessRole | null>(null);
+  const [companies, setCompanies] = useState<CompanyRecord[]>([]);
+  const [userAccessList, setUserAccessList] = useState<UserAccessEntry[]>([]);
+  const [platformMasters, setPlatformMasters] = useState<PlatformMaster[]>([]);
+  const [platformAdminLoading, setPlatformAdminLoading] = useState(false);
 
   const [now, setNow] = useState(() => Date.now());
 
@@ -275,6 +289,12 @@ export default function App() {
       setStoreReady(false);
       setCloudSyncError(null);
       setActiveStoreId('');
+      setPersonalStoreId('');
+      setIsPlatformMaster(false);
+      setUserAccessRole(null);
+      setCompanies([]);
+      setUserAccessList([]);
+      setPlatformMasters([]);
       setStoreOwnerId('');
       setStoreMembers([]);
       setAllSellers([]);
@@ -296,8 +316,9 @@ export default function App() {
       const profileRef = doc(db, 'users', user.uid, 'private', 'profile');
 
       let targetStoreId = defaultStoreId;
+      const normalizedUserEmail = normalizeEmail(user.email || '');
       const safeEmail = clampString(
-        user.email || 'usuario@proximodavez.app',
+        normalizedUserEmail || 'usuario@proximodavez.app',
         BLUEPRINT_LIMITS.EMAIL_MAX,
         'usuario@proximodavez.app'
       );
@@ -307,11 +328,65 @@ export default function App() {
         'Operador'
       );
 
+      // 1. Verificar se a conta Google é Master (Bootstrap ou delegada)
+      let masterAccess = normalizedUserEmail === BOOTSTRAP_MASTER_EMAIL;
+      if (!masterAccess && isValidEmail(normalizedUserEmail)) {
+        try {
+          const masterSnap = await getDoc(doc(db, 'platformMasters', normalizedUserEmail));
+          if (masterSnap.exists()) {
+            masterAccess = true;
+          }
+        } catch {
+          masterAccess = false;
+        }
+      }
+
+      // 2. Verificar vínculo/suspensão em userAccess/{email}
+      let grantedRole: UserAccessRole | null = null;
+      let grantedCompanyId: string | null = null;
+      if (!masterAccess && isValidEmail(normalizedUserEmail)) {
+        try {
+          const accessSnap = await getDoc(doc(db, 'userAccess', normalizedUserEmail));
+          if (accessSnap.exists()) {
+            const accessData = accessSnap.data();
+            if (accessData.status === 'suspended') {
+              throw new Error(
+                'Seu acesso foi suspenso pelo administrador da plataforma. Entre em contato com o suporte.'
+              );
+            }
+            if (accessData.role === 'admin' || accessData.role === 'secondary') {
+              grantedRole = accessData.role;
+            }
+            if (
+              typeof accessData.companyId === 'string' &&
+              accessData.companyId !== 'individual' &&
+              isValidEntityId(accessData.companyId)
+            ) {
+              grantedCompanyId = accessData.companyId;
+            }
+          }
+        } catch (error) {
+          if (error instanceof Error && error.message.includes('suspenso')) {
+            throw error;
+          }
+          // Se não houver documento ou leitura opcional falhar, segue onboarding normal
+        }
+      }
+
       let profileSnap;
       try {
         profileSnap = await getDoc(profileRef);
       } catch (error) {
         handleFirestoreError(error, OperationType.GET, profilePath);
+      }
+
+      if (grantedCompanyId) {
+        targetStoreId = grantedCompanyId;
+      } else if (profileSnap.exists()) {
+        const data = profileSnap.data();
+        if (typeof data.activeStoreId === 'string' && isValidEntityId(data.activeStoreId)) {
+          targetStoreId = data.activeStoreId;
+        }
       }
 
       if (!profileSnap.exists()) {
@@ -320,17 +395,21 @@ export default function App() {
             uid: user.uid,
             email: safeEmail,
             displayName: safeDisplayName,
-            activeStoreId: defaultStoreId,
+            activeStoreId: targetStoreId,
             createdAt: serverTimestamp(),
             updatedAt: serverTimestamp(),
           });
         } catch (error) {
           handleFirestoreError(error, OperationType.CREATE, profilePath);
         }
-      } else {
-        const data = profileSnap.data();
-        if (typeof data.activeStoreId === 'string' && isValidEntityId(data.activeStoreId)) {
-          targetStoreId = data.activeStoreId;
+      } else if (grantedCompanyId && profileSnap.data().activeStoreId !== grantedCompanyId) {
+        try {
+          await updateDoc(profileRef, {
+            activeStoreId: grantedCompanyId,
+            updatedAt: serverTimestamp(),
+          });
+        } catch {
+          // Segue usando o companyId vinculado
         }
       }
 
@@ -339,8 +418,15 @@ export default function App() {
           const targetStoreSnap = await getDoc(doc(db, 'stores', targetStoreId));
           if (!targetStoreSnap.exists()) {
             targetStoreId = defaultStoreId;
+          } else if (!masterAccess && targetStoreSnap.data()?.status === 'suspended') {
+            throw new Error(
+              'O ambiente desta empresa está temporariamente suspenso. Entre em contato com o suporte.'
+            );
           }
-        } catch {
+        } catch (error) {
+          if (error instanceof Error && error.message.includes('suspenso')) {
+            throw error;
+          }
           targetStoreId = defaultStoreId;
         }
 
@@ -361,6 +447,9 @@ export default function App() {
       }
 
       if (!cancelled) {
+        setPersonalStoreId(defaultStoreId);
+        setIsPlatformMaster(masterAccess);
+        setUserAccessRole(grantedRole);
         setActiveStoreId(targetStoreId);
         setStoreReady(true);
       }
@@ -600,8 +689,13 @@ export default function App() {
     };
   }, [authReady, user, activeStoreId, storeReady]);
 
-  // Load Store Members when Settings modal opens (quota-efficient on-demand read)
-  const isStoreOwner = Boolean(user && storeOwnerId && user.uid === storeOwnerId);
+  // Load Store Members when Settings opens (quota-efficient on-demand read)
+  const isStoreOwner = Boolean(
+    user &&
+      ((storeOwnerId && user.uid === storeOwnerId) ||
+        isPlatformMaster ||
+        userAccessRole === 'admin')
+  );
 
   const loadStoreMembers = useCallback(async () => {
     if (!activeStoreId || !isStoreOwner) {
@@ -638,6 +732,331 @@ export default function App() {
       void loadStoreMembers();
     }
   }, [activeView, isStoreOwner, loadStoreMembers]);
+
+  const loadPlatformAdminData = useCallback(async () => {
+    if (!isPlatformMaster || !user) {
+      setCompanies([]);
+      setUserAccessList([]);
+      setPlatformMasters([]);
+      return;
+    }
+    setPlatformAdminLoading(true);
+    try {
+      const [storesSnap, accessSnap, mastersSnap] = await Promise.all([
+        getDocs(query(collection(db, 'stores'), limit(200))),
+        getDocs(query(collection(db, 'userAccess'), limit(500))),
+        getDocs(query(collection(db, 'platformMasters'), limit(100))),
+      ]);
+
+      const loadedCompanies: CompanyRecord[] = storesSnap.docs
+        .filter((d) => d.id !== personalStoreId)
+        .map((d): CompanyRecord => {
+          const data = d.data();
+          return {
+            id: d.id,
+            name: String(data.name || 'Empresa'),
+            ownerId: String(data.ownerId || ''),
+            adminEmail: typeof data.adminEmail === 'string' ? data.adminEmail : '',
+            adminName: typeof data.adminName === 'string' ? data.adminName : '',
+            status: data.status === 'suspended' ? 'suspended' : 'active',
+            isCompany: Boolean(data.isCompany),
+          };
+        })
+        .sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
+
+      const loadedAccess: UserAccessEntry[] = accessSnap.docs
+        .map((d): UserAccessEntry => {
+          const data = d.data();
+          return {
+            email: String(data.email || d.id),
+            displayName: String(data.displayName || ''),
+            companyId: String(data.companyId || 'individual'),
+            companyName: String(data.companyName || 'Individual'),
+            role: data.role === 'admin' ? 'admin' : 'secondary',
+            status: data.status === 'suspended' ? 'suspended' : 'active',
+            addedBy: String(data.addedBy || ''),
+          };
+        })
+        .sort((a, b) => a.email.localeCompare(b.email));
+
+      const loadedMasters: PlatformMaster[] = mastersSnap.docs
+        .filter((d) => d.id !== BOOTSTRAP_MASTER_EMAIL)
+        .map((d) => {
+          const data = d.data();
+          return {
+            email: String(data.email || d.id),
+            displayName: String(data.displayName || 'Administrador Master'),
+            addedBy: String(data.addedBy || ''),
+          };
+        })
+        .sort((a, b) => a.email.localeCompare(b.email));
+
+      setCompanies(loadedCompanies);
+      setUserAccessList(loadedAccess);
+      setPlatformMasters(loadedMasters);
+    } catch (error) {
+      console.error('Erro ao carregar empresas e acessos:', error);
+    } finally {
+      setPlatformAdminLoading(false);
+    }
+  }, [isPlatformMaster, personalStoreId, user]);
+
+  useEffect(() => {
+    if (activeView === 'dashboard' && isPlatformMaster && storeReady) {
+      void loadPlatformAdminData();
+    }
+  }, [activeView, isPlatformMaster, storeReady, loadPlatformAdminData]);
+
+  const handleCreateCompany = async (payload: {
+    name: string;
+    adminEmail: string;
+    adminName: string;
+  }) => {
+    if (!user || !isPlatformMaster) return;
+    const safeName = clampString(payload.name, BLUEPRINT_LIMITS.STORE_NAME_MAX, 'Empresa');
+    const safeAdminEmail = normalizeEmail(payload.adminEmail);
+    const safeAdminName = clampString(
+      payload.adminName,
+      BLUEPRINT_LIMITS.DISPLAY_NAME_MAX,
+      safeAdminEmail ? safeAdminEmail.split('@')[0] : ''
+    );
+    const newStoreId = sanitizeEntityId(`emp_${Date.now()}`, 'emp');
+
+    await setDoc(doc(db, 'stores', newStoreId), {
+      ownerId: user.uid,
+      name: safeName,
+      pauseTypes: INITIAL_PAUSE_TYPES,
+      lossReasons: INITIAL_LOSS_REASONS,
+      adminUser: DEFAULT_ADMIN_CREDS.user,
+      adminPass: DEFAULT_ADMIN_CREDS.pass,
+      initialized: true,
+      adminEmail: safeAdminEmail,
+      adminName: safeAdminName,
+      status: 'active',
+      isCompany: true,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    // Cria vendedores iniciais em lote para a nova empresa já nascer pronta
+    const batch = writeBatch(db);
+    INITIAL_SELLERS.forEach((seller, index) => {
+      const sellerId = sanitizeEntityId(seller.id || `v_${index + 1}`, 'v');
+      batch.set(doc(db, 'stores', newStoreId, 'sellers', sellerId), {
+        id: sellerId,
+        storeId: newStoreId,
+        name: seller.name,
+        shortName: seller.shortName,
+        code: seller.code,
+        color: seller.color,
+        orderIndex: index,
+        goalValue: typeof seller.goalValue === 'number' ? seller.goalValue : 0,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    });
+    await batch.commit();
+
+    // Se informou Gmail do Admin Principal, já libera automaticamente em userAccess
+    if (isValidEmail(safeAdminEmail) && safeAdminEmail !== BOOTSTRAP_MASTER_EMAIL) {
+      await setDoc(doc(db, 'userAccess', safeAdminEmail), {
+        email: safeAdminEmail,
+        displayName: safeAdminName || safeAdminEmail.split('@')[0],
+        companyId: newStoreId,
+        companyName: safeName,
+        role: 'admin',
+        status: 'active',
+        addedBy: user.uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    await loadPlatformAdminData();
+  };
+
+  const handleUpdateCompany = async (
+    companyId: string,
+    payload: { name: string; adminEmail: string; adminName: string }
+  ) => {
+    if (!user || !isPlatformMaster) return;
+    const safeName = clampString(payload.name, BLUEPRINT_LIMITS.STORE_NAME_MAX, 'Empresa');
+    const safeAdminEmail = normalizeEmail(payload.adminEmail);
+    const safeAdminName = clampString(payload.adminName, BLUEPRINT_LIMITS.DISPLAY_NAME_MAX, '');
+
+    await updateDoc(doc(db, 'stores', companyId), {
+      name: safeName,
+      adminEmail: safeAdminEmail,
+      adminName: safeAdminName,
+      isCompany: true,
+      updatedAt: serverTimestamp(),
+    });
+
+    if (isValidEmail(safeAdminEmail) && safeAdminEmail !== BOOTSTRAP_MASTER_EMAIL) {
+      const accessRef = doc(db, 'userAccess', safeAdminEmail);
+      const accessSnap = await getDoc(accessRef);
+      if (accessSnap.exists()) {
+        await updateDoc(accessRef, {
+          displayName: safeAdminName || accessSnap.data().displayName || safeAdminEmail.split('@')[0],
+          companyId,
+          companyName: safeName,
+          role: 'admin',
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        await setDoc(accessRef, {
+          email: safeAdminEmail,
+          displayName: safeAdminName || safeAdminEmail.split('@')[0],
+          companyId,
+          companyName: safeName,
+          role: 'admin',
+          status: 'active',
+          addedBy: user.uid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+    }
+
+    await loadPlatformAdminData();
+  };
+
+  const handleToggleCompanyStatus = async (
+    companyId: string,
+    nextStatus: 'active' | 'suspended'
+  ) => {
+    if (!isPlatformMaster) return;
+    await updateDoc(doc(db, 'stores', companyId), {
+      status: nextStatus,
+      updatedAt: serverTimestamp(),
+    });
+    await loadPlatformAdminData();
+  };
+
+  const handleDeleteCompany = async (companyId: string) => {
+    if (!isPlatformMaster || companyId === personalStoreId) return;
+    await deleteDoc(doc(db, 'stores', companyId));
+    if (activeStoreId === companyId && personalStoreId) {
+      await handleSwitchActiveStore(personalStoreId);
+    }
+    await loadPlatformAdminData();
+  };
+
+  const handleSwitchActiveStore = async (targetStoreId: string) => {
+    if (!user || !isPlatformMaster || !isValidEntityId(targetStoreId)) return;
+    await updateDoc(doc(db, 'users', user.uid, 'private', 'profile'), {
+      activeStoreId: targetStoreId,
+      updatedAt: serverTimestamp(),
+    });
+    setActiveStoreId(targetStoreId);
+  };
+
+  const handleSaveUserAccess = async (payload: {
+    email: string;
+    displayName: string;
+    companyId: string;
+    companyName: string;
+    role: UserAccessRole;
+    status: 'active' | 'suspended';
+  }) => {
+    if (!user || !isPlatformMaster) return;
+    const emailKey = normalizeEmail(payload.email);
+    if (!isValidEmail(emailKey) || emailKey === BOOTSTRAP_MASTER_EMAIL) return;
+    const ref = doc(db, 'userAccess', emailKey);
+    const snap = await getDoc(ref);
+    if (snap.exists()) {
+      await updateDoc(ref, {
+        displayName: clampString(
+          payload.displayName,
+          BLUEPRINT_LIMITS.DISPLAY_NAME_MAX,
+          emailKey.split('@')[0]
+        ),
+        companyId: isValidEntityId(payload.companyId) ? payload.companyId : 'individual',
+        companyName: clampString(payload.companyName, BLUEPRINT_LIMITS.STORE_NAME_MAX, 'Individual'),
+        role: payload.role,
+        status: payload.status,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(ref, {
+        email: emailKey,
+        displayName: clampString(
+          payload.displayName,
+          BLUEPRINT_LIMITS.DISPLAY_NAME_MAX,
+          emailKey.split('@')[0]
+        ),
+        companyId: isValidEntityId(payload.companyId) ? payload.companyId : 'individual',
+        companyName: clampString(payload.companyName, BLUEPRINT_LIMITS.STORE_NAME_MAX, 'Individual'),
+        role: payload.role,
+        status: payload.status,
+        addedBy: user.uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+    await loadPlatformAdminData();
+  };
+
+  const handleToggleUserAccessStatus = async (
+    email: string,
+    nextStatus: 'active' | 'suspended'
+  ) => {
+    if (!isPlatformMaster) return;
+    const emailKey = normalizeEmail(email);
+    if (!isValidEmail(emailKey) || emailKey === BOOTSTRAP_MASTER_EMAIL) return;
+    await updateDoc(doc(db, 'userAccess', emailKey), {
+      status: nextStatus,
+      updatedAt: serverTimestamp(),
+    });
+    await loadPlatformAdminData();
+  };
+
+  const handleDeleteUserAccess = async (email: string) => {
+    if (!isPlatformMaster) return;
+    const emailKey = normalizeEmail(email);
+    if (!isValidEmail(emailKey) || emailKey === BOOTSTRAP_MASTER_EMAIL) return;
+    await deleteDoc(doc(db, 'userAccess', emailKey));
+    await loadPlatformAdminData();
+  };
+
+  const handleSavePlatformMaster = async (payload: { email: string; displayName: string }) => {
+    if (!user || !isPlatformMaster) return;
+    const emailKey = normalizeEmail(payload.email);
+    if (!isValidEmail(emailKey) || emailKey === BOOTSTRAP_MASTER_EMAIL) return;
+    const ref = doc(db, 'platformMasters', emailKey);
+    const snap = await getDoc(ref);
+    if (snap.exists()) {
+      await updateDoc(ref, {
+        displayName: clampString(
+          payload.displayName,
+          BLUEPRINT_LIMITS.DISPLAY_NAME_MAX,
+          'Administrador Master'
+        ),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(ref, {
+        email: emailKey,
+        displayName: clampString(
+          payload.displayName,
+          BLUEPRINT_LIMITS.DISPLAY_NAME_MAX,
+          'Administrador Master'
+        ),
+        addedBy: user.uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+    await loadPlatformAdminData();
+  };
+
+  const handleDeletePlatformMaster = async (email: string) => {
+    if (!isPlatformMaster) return;
+    const emailKey = normalizeEmail(email);
+    if (!isValidEmail(emailKey) || emailKey === BOOTSTRAP_MASTER_EMAIL) return;
+    await deleteDoc(doc(db, 'platformMasters', emailKey));
+    await loadPlatformAdminData();
+  };
 
   const getSellerById = (id: string) => allSellers.find((s) => s.id === id);
 
@@ -1546,10 +1965,16 @@ export default function App() {
         lossReasons={lossReasons}
         adminCreds={adminCreds}
         storeId={activeStoreId}
+        personalStoreId={personalStoreId}
         storeName={storeName}
         userUid={user.uid}
         userEmail={user.email || ''}
         isStoreOwner={isStoreOwner}
+        isPlatformMaster={isPlatformMaster}
+        companies={companies}
+        userAccessList={userAccessList}
+        platformMasters={platformMasters}
+        platformAdminLoading={platformAdminLoading}
         onBackToQueue={() => setActiveView('queue')}
         onAddSeller={(name, goalValue) => void handleAddSeller(name, goalValue)}
         onEditSeller={(id, name, goalValue) => void handleEditSeller(id, name, goalValue)}
@@ -1562,6 +1987,16 @@ export default function App() {
         onRemoveLossReason={(r) => void handleRemoveLossReason(r)}
         onUpdateAdminCreds={(creds) => void handleUpdateAdminCreds(creds)}
         onUpdateStoreName={(name) => void handleUpdateStoreName(name)}
+        onCreateCompany={handleCreateCompany}
+        onUpdateCompany={handleUpdateCompany}
+        onToggleCompanyStatus={handleToggleCompanyStatus}
+        onDeleteCompany={handleDeleteCompany}
+        onSwitchActiveStore={handleSwitchActiveStore}
+        onSaveUserAccess={handleSaveUserAccess}
+        onToggleUserAccessStatus={handleToggleUserAccessStatus}
+        onDeleteUserAccess={handleDeleteUserAccess}
+        onSavePlatformMaster={handleSavePlatformMaster}
+        onDeletePlatformMaster={handleDeletePlatformMaster}
       />
     );
   }

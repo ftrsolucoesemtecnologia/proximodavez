@@ -87,6 +87,25 @@
           "type": "boolean",
           "description": "Sentinel flag indicating initial sellers were seeded once."
         },
+        "adminEmail": {
+          "type": "string",
+          "description": "Primary administrator Gmail linked to this company.",
+          "maxLength": 254
+        },
+        "adminName": {
+          "type": "string",
+          "description": "Primary administrator name for this company.",
+          "maxLength": 100
+        },
+        "status": {
+          "type": "string",
+          "enum": ["active", "suspended"],
+          "description": "Company operational status controlled by platform Master."
+        },
+        "isCompany": {
+          "type": "boolean",
+          "description": "Marks stores created/managed as client companies."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time",
@@ -485,9 +504,112 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "UserAccess": {
+      "title": "UserAccess",
+      "description": "Gmail access grant binding a Google account to a company store and role.",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 254,
+          "pattern": "^[a-z0-9._%+\\-]+@[a-z0-9.\\-]+\\.[a-z]{2,}$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "companyId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "companyName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "role": {
+          "type": "string",
+          "enum": ["admin", "secondary"]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["active", "suspended"]
+        },
+        "addedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "email",
+        "displayName",
+        "companyId",
+        "companyName",
+        "role",
+        "status",
+        "addedBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PlatformMaster": {
+      "title": "PlatformMaster",
+      "description": "Delegated global platform administrator granted access by email.",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 254,
+          "pattern": "^[a-z0-9._%+\\-]+@[a-z0-9.\\-]+\\.[a-z]{2,}$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "addedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["email", "displayName", "addedBy", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
+    "/platformMasters/{masterEmail}": {
+      "schema": { "$ref": "#/entities/PlatformMaster" },
+      "description": "Delegated global platform Masters (in addition to permanent bootstrap email)."
+    },
+    "/userAccess/{userEmail}": {
+      "schema": { "$ref": "#/entities/UserAccess" },
+      "description": "Gmail access grants mapping emails to isolated client companies and roles."
+    },
     "/users/{userId}/private/profile": {
       "schema": { "$ref": "#/entities/UserProfile" },
       "description": "Isolated PII profile and active store selection per authenticated user."

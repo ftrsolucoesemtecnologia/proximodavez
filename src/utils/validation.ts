@@ -13,7 +13,21 @@ export const BLUEPRINT_LIMITS = {
   DISPLAY_NAME_MAX: 100,
   PAUSE_TYPES_MAX_ITEMS: 30,
   LOSS_REASONS_MAX_ITEMS: 30,
+  EMAIL_PATTERN: /^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$/,
 } as const;
+
+export function normalizeEmail(raw: string): string {
+  return (raw || '').trim().toLowerCase().slice(0, BLUEPRINT_LIMITS.EMAIL_MAX);
+}
+
+export function isValidEmail(raw: string): boolean {
+  const email = normalizeEmail(raw);
+  return (
+    email.length >= 5 &&
+    email.length <= BLUEPRINT_LIMITS.EMAIL_MAX &&
+    BLUEPRINT_LIMITS.EMAIL_PATTERN.test(email)
+  );
+}
 
 export function isValidEntityId(id: string): boolean {
   return (

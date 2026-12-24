@@ -21,15 +21,39 @@ service cloud.firestore {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
+    function isValidEmail(val) {
+      return val is string && val.size() >= 5 && val.size() <= 254 && val.matches('^[a-z0-9._%+\\-]+@[a-z0-9.\\-]+\\.[a-z]{2,}$');
+    }
+
     function isSignedIn() {
       return request.auth != null && request.auth.token.email_verified == true;
     }
 
+    function isBootstrapMaster() {
+      return isSignedIn()
+        && request.auth.token.email != null
+        && request.auth.token.email.lower() == 'ftrsolucoesemtecnologia@gmail.com';
+    }
+
     function isAdmin() {
       return isSignedIn() && (
-        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
-        (request.auth.token.email == 'fernandobatistasena@gmail.com' && request.auth.token.email_verified == true)
+        isBootstrapMaster() ||
+        (request.auth.token.email != null && exists(/databases/$(database)/documents/platformMasters/$(request.auth.token.email.lower()))) ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
       );
+    }
+
+    function hasEmailAccessToStore(storeId) {
+      return isSignedIn()
+        && request.auth.token.email != null
+        && exists(/databases/$(database)/documents/userAccess/$(request.auth.token.email.lower()))
+        && get(/databases/$(database)/documents/userAccess/$(request.auth.token.email.lower())).data.companyId == storeId
+        && get(/databases/$(database)/documents/userAccess/$(request.auth.token.email.lower())).data.status == 'active';
+    }
+
+    function isCompanyAdminForStore(storeId) {
+      return hasEmailAccessToStore(storeId)
+        && get(/databases/$(database)/documents/userAccess/$(request.auth.token.email.lower())).data.role == 'admin';
     }
 
     function isValidString(val, minLen, maxLen) {
@@ -39,6 +63,7 @@ service cloud.firestore {
     function isStoreOwner(storeId) {
       return isSignedIn() && (
         get(/databases/$(database)/documents/stores/$(storeId)).data.ownerId == request.auth.uid ||
+        isCompanyAdminForStore(storeId) ||
         isAdmin()
       );
     }
@@ -46,6 +71,7 @@ service cloud.firestore {
     function isStoreMember(storeId) {
       return isSignedIn() && (
         isStoreOwner(storeId) ||
+        hasEmailAccessToStore(storeId) ||
         exists(/databases/$(database)/documents/stores/$(storeId)/members/$(request.auth.uid))
       );
     }
@@ -79,7 +105,8 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'ownerId', 'name', 'pauseTypes', 'lossReasons',
-          'adminUser', 'adminPass', 'initialized', 'createdAt', 'updatedAt'
+          'adminUser', 'adminPass', 'initialized', 'adminEmail',
+          'adminName', 'status', 'isCompany', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.ownerId)
         && isValidString(data.name, 1, 80)
@@ -88,6 +115,42 @@ service cloud.firestore {
         && isValidString(data.adminUser, 1, 40)
         && isValidString(data.adminPass, 1, 40)
         && data.initialized is bool
+        && (!('adminEmail' in data) || data.adminEmail == '' || isValidEmail(data.adminEmail))
+        && (!('adminName' in data) || (data.adminName is string && data.adminName.size() <= 100))
+        && (!('status' in data) || data.status == 'active' || data.status == 'suspended')
+        && (!('isCompany' in data) || data.isCompany is bool)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidUserAccess(data, emailKey) {
+      return data.keys().hasAll([
+          'email', 'displayName', 'companyId', 'companyName',
+          'role', 'status', 'addedBy', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'email', 'displayName', 'companyId', 'companyName',
+          'role', 'status', 'addedBy', 'createdAt', 'updatedAt'
+        ])
+        && data.email == emailKey
+        && isValidEmail(data.email)
+        && isValidString(data.displayName, 1, 100)
+        && isValidId(data.companyId)
+        && isValidString(data.companyName, 1, 80)
+        && (data.role == 'admin' || data.role == 'secondary')
+        && (data.status == 'active' || data.status == 'suspended')
+        && isValidId(data.addedBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPlatformMaster(data, emailKey) {
+      return data.keys().hasAll(['email', 'displayName', 'addedBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['email', 'displayName', 'addedBy', 'createdAt', 'updatedAt'])
+        && data.email == emailKey
+        && isValidEmail(data.email)
+        && isValidString(data.displayName, 1, 100)
+        && isValidId(data.addedBy)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -241,6 +304,56 @@ service cloud.firestore {
       allow list, create, update, delete: if false;
     }
 
+    // Delegated Platform Masters (managed by Bootstrap Master or existing Master)
+    match /platformMasters/{masterEmail} {
+      allow get: if isSignedIn() && isValidEmail(masterEmail) && (
+        (request.auth.token.email != null && request.auth.token.email.lower() == masterEmail) || isAdmin()
+      );
+      allow list: if isAdmin();
+      allow create: if isAdmin()
+        && isValidEmail(masterEmail)
+        && masterEmail != 'ftrsolucoesemtecnologia@gmail.com'
+        && isValidPlatformMaster(incoming(), masterEmail)
+        && incoming().addedBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isAdmin()
+        && isValidEmail(masterEmail)
+        && masterEmail != 'ftrsolucoesemtecnologia@gmail.com'
+        && isValidPlatformMaster(incoming(), masterEmail)
+        && incoming().email == existing().email
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if isAdmin()
+        && isValidEmail(masterEmail)
+        && masterEmail != 'ftrsolucoesemtecnologia@gmail.com';
+    }
+
+    // Gmail Access Grants per Company (isolated multi-tenant onboarding)
+    match /userAccess/{userEmail} {
+      allow get: if isSignedIn() && isValidEmail(userEmail) && (
+        (request.auth.token.email != null && request.auth.token.email.lower() == userEmail) || isAdmin()
+      );
+      allow list: if isAdmin();
+      allow create: if isAdmin()
+        && isValidEmail(userEmail)
+        && userEmail != 'ftrsolucoesemtecnologia@gmail.com'
+        && isValidUserAccess(incoming(), userEmail)
+        && incoming().addedBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isAdmin()
+        && isValidEmail(userEmail)
+        && userEmail != 'ftrsolucoesemtecnologia@gmail.com'
+        && isValidUserAccess(incoming(), userEmail)
+        && incoming().email == existing().email
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if isAdmin()
+        && isValidEmail(userEmail)
+        && userEmail != 'ftrsolucoesemtecnologia@gmail.com';
+    }
+
     // PII Isolation: /users/{userId}/private/profile
     match /users/{userId}/private/profile {
       allow get: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isAdmin());
@@ -270,6 +383,7 @@ service cloud.firestore {
         (resource == null && (storeId == ('store_' + request.auth.uid) || isAdmin())) ||
         (resource != null && (
           existing().ownerId == request.auth.uid ||
+          hasEmailAccessToStore(storeId) ||
           exists(/databases/$(database)/documents/stores/$(storeId)/members/$(request.auth.uid)) ||
           isAdmin()
         ))
@@ -279,7 +393,7 @@ service cloud.firestore {
       allow create: if isSignedIn()
         && isValidId(storeId)
         && isValidStore(incoming())
-        && incoming().ownerId == request.auth.uid
+        && (incoming().ownerId == request.auth.uid || isAdmin())
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
 
@@ -292,13 +406,13 @@ service cloud.firestore {
         && (
           isAdmin() ||
           (
-            existing().ownerId == request.auth.uid &&
+            (existing().ownerId == request.auth.uid || isCompanyAdminForStore(storeId)) &&
             incoming().diff(existing()).affectedKeys().hasOnly([
               'name', 'pauseTypes', 'lossReasons', 'adminUser', 'adminPass', 'initialized', 'updatedAt'
             ])
           ) ||
           (
-            exists(/databases/$(database)/documents/stores/$(storeId)/members/$(request.auth.uid)) &&
+            (hasEmailAccessToStore(storeId) || exists(/databases/$(database)/documents/stores/$(storeId)/members/$(request.auth.uid))) &&
             incoming().diff(existing()).affectedKeys().hasOnly([
               'pauseTypes', 'lossReasons', 'updatedAt'
             ])

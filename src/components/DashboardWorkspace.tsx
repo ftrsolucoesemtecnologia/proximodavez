@@ -3,6 +3,7 @@ import {
   ArrowLeft,
   Award,
   BarChart3,
+  Building2,
   Check,
   CheckCircle2,
   Clock,
@@ -27,12 +28,17 @@ import { LOGO_URL } from '../constants';
 import {
   AdminCredentials,
   AttendanceRecord,
+  CompanyRecord,
   DailyStats,
   PausedSession,
   PauseRecord,
+  PlatformMaster,
   Seller,
   TimerAnalytics,
+  UserAccessEntry,
+  UserAccessRole,
 } from '../types';
+import { CompaniesAccessPanel } from './CompaniesAccessPanel';
 import {
   formatClock,
   formatCurrency,
@@ -50,7 +56,8 @@ export type WorkspaceSection =
   | 'pauses'
   | 'lossReasons'
   | 'security'
-  | 'cloud';
+  | 'cloud'
+  | 'access';
 
 interface DashboardWorkspaceProps {
   now: number;
@@ -64,10 +71,16 @@ interface DashboardWorkspaceProps {
   lossReasons: string[];
   adminCreds: AdminCredentials;
   storeId: string;
+  personalStoreId: string;
   storeName: string;
   userUid: string;
   userEmail: string;
   isStoreOwner: boolean;
+  isPlatformMaster: boolean;
+  companies: CompanyRecord[];
+  userAccessList: UserAccessEntry[];
+  platformMasters: PlatformMaster[];
+  platformAdminLoading: boolean;
   onBackToQueue: () => void;
   onAddSeller: (name: string, goalValue: number) => void;
   onEditSeller: (sellerId: string, newName: string, goalValue: number) => void;
@@ -80,6 +93,30 @@ interface DashboardWorkspaceProps {
   onRemoveLossReason: (reason: string) => void;
   onUpdateAdminCreds: (creds: AdminCredentials) => void;
   onUpdateStoreName: (name: string) => void;
+  onCreateCompany: (payload: {
+    name: string;
+    adminEmail: string;
+    adminName: string;
+  }) => Promise<void>;
+  onUpdateCompany: (
+    companyId: string,
+    payload: { name: string; adminEmail: string; adminName: string }
+  ) => Promise<void>;
+  onToggleCompanyStatus: (companyId: string, nextStatus: 'active' | 'suspended') => Promise<void>;
+  onDeleteCompany: (companyId: string) => Promise<void>;
+  onSwitchActiveStore: (storeId: string) => Promise<void>;
+  onSaveUserAccess: (payload: {
+    email: string;
+    displayName: string;
+    companyId: string;
+    companyName: string;
+    role: UserAccessRole;
+    status: 'active' | 'suspended';
+  }) => Promise<void>;
+  onToggleUserAccessStatus: (email: string, nextStatus: 'active' | 'suspended') => Promise<void>;
+  onDeleteUserAccess: (email: string) => Promise<void>;
+  onSavePlatformMaster: (payload: { email: string; displayName: string }) => Promise<void>;
+  onDeletePlatformMaster: (email: string) => Promise<void>;
 }
 
 const SECTION_LABELS: Record<WorkspaceSection, string> = {
@@ -90,6 +127,7 @@ const SECTION_LABELS: Record<WorkspaceSection, string> = {
   lossReasons: 'Motivos de Não Venda',
   security: 'Acesso Admin',
   cloud: 'Nuvem & Dispositivos',
+  access: 'Empresas & Controle de Acesso',
 };
 
 function parseGoalInput(raw: string): number {
@@ -111,10 +149,16 @@ export function DashboardWorkspace({
   lossReasons,
   adminCreds,
   storeId,
+  personalStoreId,
   storeName,
   userUid,
   userEmail,
   isStoreOwner,
+  isPlatformMaster,
+  companies,
+  userAccessList,
+  platformMasters,
+  platformAdminLoading,
   onBackToQueue,
   onAddSeller,
   onEditSeller,
@@ -127,6 +171,16 @@ export function DashboardWorkspace({
   onRemoveLossReason,
   onUpdateAdminCreds,
   onUpdateStoreName,
+  onCreateCompany,
+  onUpdateCompany,
+  onToggleCompanyStatus,
+  onDeleteCompany,
+  onSwitchActiveStore,
+  onSaveUserAccess,
+  onToggleUserAccessStatus,
+  onDeleteUserAccess,
+  onSavePlatformMaster,
+  onDeletePlatformMaster,
 }: DashboardWorkspaceProps) {
   const [activeSection, setActiveSection] = useState<WorkspaceSection>('overview');
   const [selectedSellerId, setSelectedSellerId] = useState<string>('ALL');
@@ -173,6 +227,12 @@ export function DashboardWorkspace({
       setSelectedSellerId('ALL');
     }
   }, [allSellers, selectedSellerId]);
+
+  useEffect(() => {
+    if (activeSection === 'access' && !isPlatformMaster) {
+      setActiveSection('overview');
+    }
+  }, [activeSection, isPlatformMaster]);
 
   const getSellerById = (id: string) => allSellers.find((s) => s.id === id);
 
@@ -354,6 +414,16 @@ export function DashboardWorkspace({
     { id: 'lossReasons', label: 'Motivos Não Venda', icon: XCircle, badge: lossReasons.length },
     { id: 'security', label: 'Acesso Admin', icon: ShieldCheck },
     { id: 'cloud', label: 'Nuvem & Dispositivos', icon: Cloud },
+    ...(isPlatformMaster
+      ? [
+          {
+            id: 'access' as WorkspaceSection,
+            label: 'Empresas & Acessos',
+            icon: Building2,
+            badge: companies.length,
+          },
+        ]
+      : []),
   ];
 
   return (
@@ -488,6 +558,16 @@ export function DashboardWorkspace({
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
+            {isPlatformMaster && storeId !== personalStoreId && (
+              <button
+                type="button"
+                onClick={() => void onSwitchActiveStore(personalStoreId)}
+                className="inline-flex items-center gap-1.5 px-3 py-2 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded-lg text-xs font-bold transition whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Building2 className="w-3.5 h-3.5" />
+                <span>Voltar ao Master</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setActiveSection('sellers')}
@@ -2060,6 +2140,26 @@ export function DashboardWorkspace({
                 </form>
               )}
             </div>
+          )}
+          {activeSection === 'access' && isPlatformMaster && (
+            <CompaniesAccessPanel
+              activeStoreId={storeId}
+              personalStoreId={personalStoreId}
+              companies={companies}
+              userAccessList={userAccessList}
+              platformMasters={platformMasters}
+              loading={platformAdminLoading}
+              onCreateCompany={onCreateCompany}
+              onUpdateCompany={onUpdateCompany}
+              onToggleCompanyStatus={onToggleCompanyStatus}
+              onDeleteCompany={onDeleteCompany}
+              onSwitchActiveStore={onSwitchActiveStore}
+              onSaveUserAccess={onSaveUserAccess}
+              onToggleUserAccessStatus={onToggleUserAccessStatus}
+              onDeleteUserAccess={onDeleteUserAccess}
+              onSavePlatformMaster={onSavePlatformMaster}
+              onDeletePlatformMaster={onDeletePlatformMaster}
+            />
           )}
         </main>
       </div>

@@ -15,6 +15,36 @@ export interface StoreMember {
   addedBy: string;
 }
 
+export type CompanyStatus = 'active' | 'suspended';
+export type UserAccessRole = 'admin' | 'secondary';
+
+export interface CompanyRecord {
+  id: string;
+  name: string;
+  ownerId: string;
+  adminEmail: string;
+  adminName: string;
+  status: CompanyStatus;
+  isCompany: boolean;
+  createdAt?: number;
+}
+
+export interface UserAccessEntry {
+  email: string;
+  displayName: string;
+  companyId: string;
+  companyName: string;
+  role: UserAccessRole;
+  status: CompanyStatus;
+  addedBy: string;
+}
+
+export interface PlatformMaster {
+  email: string;
+  displayName: string;
+  addedBy: string;
+}
+
 export interface QueueItem {
   sellerId: string;
   joinedAt: number;
