@@ -364,15 +364,15 @@ export function DashboardWorkspace({
           <div className="w-9 h-9 rounded-lg overflow-hidden border border-emerald-400/40 bg-slate-800 shrink-0">
             <img
               src={LOGO_URL}
-              alt="TurnFlow"
+              alt="Próximo da Vez"
               referrerPolicy="no-referrer"
               className="w-full h-full object-cover object-top"
             />
           </div>
           <div className="min-w-0">
-            <h1 className="font-extrabold text-base tracking-tight leading-none">
-              <span className="text-white">Turn</span>
-              <span className="text-emerald-400">Flow</span>
+            <h1 className="font-extrabold text-base tracking-tight leading-none whitespace-nowrap">
+              <span className="text-white">Próximo </span>
+              <span className="text-emerald-400">da Vez</span>
             </h1>
             <p className="text-[11px] text-slate-400 truncate mt-1">{storeName}</p>
           </div>
@@ -468,7 +468,7 @@ export function DashboardWorkspace({
             <div className="lg:hidden w-8 h-8 rounded-lg overflow-hidden border border-slate-200 shrink-0">
               <img
                 src={LOGO_URL}
-                alt="TurnFlow"
+                alt="Próximo da Vez"
                 referrerPolicy="no-referrer"
                 className="w-full h-full object-cover object-top"
               />

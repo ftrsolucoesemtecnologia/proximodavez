@@ -141,7 +141,7 @@ export default function App() {
         setAuthReady(true);
       },
       (error) => {
-        console.error('TurnFlow Auth State Error:', error);
+        console.error('Próximo da Vez Auth State Error:', error);
         setCloudSyncError(
           error instanceof Error ? error.message : 'Falha ao verificar sua sessão Google.'
         );
@@ -297,9 +297,9 @@ export default function App() {
 
       let targetStoreId = defaultStoreId;
       const safeEmail = clampString(
-        user.email || 'usuario@turnflow.app',
+        user.email || 'usuario@proximodavez.app',
         BLUEPRINT_LIMITS.EMAIL_MAX,
-        'usuario@turnflow.app'
+        'usuario@proximodavez.app'
       );
       const safeDisplayName = clampString(
         user.displayName || safeEmail.split('@')[0] || 'Operador',
@@ -367,7 +367,7 @@ export default function App() {
     };
 
     void bootstrapCloudStore().catch((error: unknown) => {
-      console.error('TurnFlow Bootstrap Error:', error);
+      console.error('Próximo da Vez Bootstrap Error:', error);
       if (!cancelled) {
         const message =
           error instanceof Error ? error.message : 'Erro ao conectar aos dados da loja na nuvem.';
@@ -1438,7 +1438,7 @@ export default function App() {
       setCloudSyncError(null);
       await signOut(auth);
     } catch (error) {
-      console.error('TurnFlow SignOut Error:', error);
+      console.error('Próximo da Vez SignOut Error:', error);
     }
   };
 
@@ -1519,14 +1519,14 @@ export default function App() {
         <div className="w-16 h-16 rounded-2xl overflow-hidden border border-emerald-400/40 shadow-lg">
           <img
             src={LOGO_URL}
-            alt="TurnFlow"
+            alt="Próximo da Vez"
             referrerPolicy="no-referrer"
             className="w-full h-full object-cover object-top"
           />
         </div>
         <div className="flex items-center gap-2.5 text-emerald-400 font-bold text-base">
           <Loader2 className="w-5 h-5 animate-spin" />
-          <span>Sincronizando TurnFlow na nuvem...</span>
+          <span>Sincronizando Próximo da Vez na nuvem...</span>
         </div>
       </div>
     );
@@ -1574,16 +1574,16 @@ export default function App() {
           <div className="w-11 h-11 rounded-xl overflow-hidden border border-emerald-400/40 bg-gradient-to-br from-blue-600 to-emerald-500 shadow-md shrink-0">
             <img
               src={LOGO_URL}
-              alt="TurnFlow"
+              alt="Próximo da Vez"
               referrerPolicy="no-referrer"
               className="w-full h-full object-cover object-top"
             />
           </div>
           <div>
             <div className="flex items-center gap-2">
-              <h1 className="font-extrabold text-base sm:text-lg tracking-tight leading-none">
-                <span className="text-white">Turn</span>
-                <span className="text-emerald-400">Flow</span>
+              <h1 className="font-extrabold text-base sm:text-lg tracking-tight leading-none whitespace-nowrap">
+                <span className="text-white">Próximo </span>
+                <span className="text-emerald-400">da Vez</span>
               </h1>
               <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider bg-blue-500/20 text-blue-300 border border-blue-500/30 rounded-full">
                 <Cloud className="w-3 h-3 text-emerald-400" />

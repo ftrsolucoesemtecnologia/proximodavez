@@ -96,7 +96,7 @@ export function LoginScreen({ authReady }: LoginScreenProps) {
     try {
       await signInWithPopup(auth, googleProvider);
     } catch (error) {
-      console.error('TurnFlow Google Sign-In Error:', error);
+      console.error('Próximo da Vez Google Sign-In Error:', error);
       setLoginError(formatAuthError(error));
     } finally {
       setSigningIn(false);
@@ -106,11 +106,11 @@ export function LoginScreen({ authReady }: LoginScreenProps) {
   return (
     <div className="min-h-screen bg-gradient-to-br from-slate-950 via-slate-900 to-blue-950 flex items-center justify-center p-4 sm:p-6 select-none">
       <div className="w-full max-w-4xl bg-white rounded-3xl shadow-2xl overflow-hidden border border-slate-200/80 grid grid-cols-1 md:grid-cols-12">
-        {/* Painel Visual com o Logotipo Oficial TurnFlow */}
+        {/* Painel Visual com o Logotipo Oficial Próximo da Vez */}
         <div className="md:col-span-6 relative min-h-[230px] md:min-h-[500px] bg-slate-900 overflow-hidden flex flex-col justify-end">
           <img
             src={LOGO_URL}
-            alt="TurnFlow - Controle Inteligente de Fluxo de Atendimento"
+            alt="Próximo da Vez - Controle Inteligente de Fluxo de Atendimento"
             referrerPolicy="no-referrer"
             className="absolute inset-0 w-full h-full object-cover object-center"
           />
@@ -122,8 +122,8 @@ export function LoginScreen({ authReady }: LoginScreenProps) {
               <span>Sincronização em Tempo Real na Nuvem</span>
             </div>
             <h1 className="text-3xl font-black tracking-tight leading-none">
-              <span className="text-white">Turn</span>
-              <span className="text-emerald-400">Flow</span>
+              <span className="text-white">Próximo </span>
+              <span className="text-emerald-400">da Vez</span>
             </h1>
             <p className="text-slate-200 text-sm mt-1.5 font-medium">
               Controle Inteligente de Fluxo de Atendimento
@@ -138,7 +138,7 @@ export function LoginScreen({ authReady }: LoginScreenProps) {
               <div className="w-11 h-11 rounded-xl overflow-hidden border border-slate-200 shadow-sm bg-gradient-to-br from-blue-600 to-emerald-500 shrink-0">
                 <img
                   src={LOGO_URL}
-                  alt="Emblema TurnFlow"
+                  alt="Emblema Próximo da Vez"
                   referrerPolicy="no-referrer"
                   className="w-full h-full object-cover object-top"
                 />

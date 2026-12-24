@@ -23,7 +23,7 @@ export class ErrorBoundary extends React.Component<
   }
 
   componentDidCatch(error: Error, info: React.ErrorInfo): void {
-    console.error('TurnFlow ErrorBoundary:', error, info);
+    console.error('Próximo da Vez ErrorBoundary:', error, info);
   }
 
   render() {
